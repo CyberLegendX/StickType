@@ -2,7 +2,7 @@
 
 用 DualSense 的两个摇杆输入拼音、用右摇杆移动鼠标，随时切回游戏手柄。适用于 Windows 11 x64。程序通过 Windows Raw Input 读取手柄，通过 SendInput 向前台窗口发送键鼠输入，使用系统自带的 HID 驱动。
 
-Windows 免安装文件名为 `StickType-win11-x64.exe`。分发包附有 SHA-256 校验值，源码构建命令见下文。
+[下载 Windows x64 免安装版](https://github.com/CyberLegendX/StickType/releases/latest/download/StickType-win11-x64.exe) · [版本与 SHA-256 校验文件](https://github.com/CyberLegendX/StickType/releases)
 
 ## 开始使用
 
