@@ -28,6 +28,11 @@ var visible bool
 var overlayNotice string
 var statusNote string
 var tracker gestureTracker
+var mouseReports mouseStream
+var actions outputBudget
+var lastReport time.Time
+var emergencyKey bool
+var lastStall time.Time
 
 func configFile() string {
 	return filepath.Join(os.Getenv("LOCALAPPDATA"), "StickType", "settings.json")
@@ -66,7 +71,7 @@ func load() {
 		return
 	}
 	// Older configurations have neither section. Keep existing button maps intact.
-	c := Config{Touch: defaultTouch(), Haptics: defaultHaptics()}
+	c := Config{Display: defaultDisplay, Touch: defaultTouch(), Haptics: defaultHaptics()}
 	if e == nil && json.Unmarshal(b, &c) == nil {
 		c.upgradeShortcuts()
 		if c.validate() == nil {
@@ -78,6 +83,9 @@ func load() {
 }
 func reset() {
 	tracker = gestureTracker{}
+	mouseReports = mouseStream{}
+	actions = outputBudget{}
+	lastReport = time.Time{}
 	if motor != nil {
 		motor.send(motorRequest{})
 	}
@@ -115,10 +123,11 @@ func toggleNative() {
 	reset()
 	title := "已恢复 · " + titles[mode]
 	if nativeMode {
-		detachMotor(true)
+		detachMotor(false)
 		title = "已切换到纯手柄"
 	}
 	updateControls()
+	logEvent(title)
 	showOverlay(title)
 }
 func switchMode() {
@@ -126,6 +135,7 @@ func switchMode() {
 		return
 	}
 	mode = 1 - mode
+	logEvent(titles[mode])
 	reset()
 	playFeedback(ModeFeedback)
 	updateControls()
@@ -195,6 +205,16 @@ func readRaw(h uintptr) {
 	if width == 0 || count > (uint64(n)-32)/width {
 		return
 	}
+	if count > 64 {
+		suspendMapping("手柄报告批次过大")
+		return
+	}
+	// WM_INPUT carries the time the report entered the system message queue.
+	age := uint32(call(kernel, "GetTickCount")) - uint32(u("GetMessageTime"))
+	if age > 250 && age < 1<<31 {
+		expireInput(time.Now())
+		return
+	}
 	for i := uint64(0); i < count; i++ {
 		if p, ok := decode(rawBuf[32+i*width : 32+(i+1)*width]); ok {
 			if conn == 0 {
@@ -202,10 +222,48 @@ func readRaw(h uintptr) {
 				reset()
 			}
 			report := rawBuf[32+i*width : 32+(i+1)*width]
-			routeDevice(device, len(report) != 64, p.FullTouch)
-			handlePad(p)
+			if !nativeMode && (motor == nil || fullTouch != p.FullTouch || !p.FullTouch) {
+				routeDevice(device, len(report) != 64, p.FullTouch)
+			}
+			if editing {
+				continue
+			}
+			now := time.Now()
+			if !nativeMode {
+				expireInput(now)
+				lastReport = now
+			}
+			if !nativeMode && mode == 1 {
+				if waiting {
+					if !atRest(p) {
+						continue
+					}
+					waiting = false
+				}
+				mouseReports.push(p)
+			} else {
+				handlePad(p)
+			}
 		}
 	}
+}
+func suspendMapping(reason string) {
+	if nativeMode || editing {
+		return
+	}
+	logEvent(reason)
+	toggleNative()
+	showOverlay(reason + " · 已暂停")
+}
+func expireInput(now time.Time) {
+	if lastReport.IsZero() || now.Sub(lastReport) <= reportTimeout {
+		return
+	}
+	if !waiting && !atRest(latest) && now.Sub(lastStall) > time.Second {
+		logEvent("输入中断，停止输出并等待回中")
+		lastStall = now
+	}
+	reset()
 }
 func atRest(p Pad) bool {
 	if p.Buttons != 0 || p.Contacts[0].Down || p.Contacts[1].Down {
@@ -243,8 +301,15 @@ func handlePad(p Pad) {
 		}
 		waiting = false
 	}
+	previous := latest
 	latest = p
-	events := resolverState.step(p.Buttons)
+	if p == previous {
+		return
+	}
+	var events []Event
+	if p.Buttons != previous.Buttons {
+		events = resolverState.step(p.Buttons)
+	}
 	for _, evt := range events {
 		if evt.Down && evt.Action == nativeAction {
 			toggleNative()
@@ -252,6 +317,10 @@ func handlePad(p Pad) {
 		}
 	}
 	for _, evt := range events {
+		if evt.Down && !actions.allow(time.Now()) {
+			suspendMapping("按键触发过快")
+			return
+		}
 		emit(evt)
 		if evt.Down && evt.Action != "Mode" {
 			playFeedback(ButtonFeedback)
@@ -265,6 +334,10 @@ func handlePad(p Pad) {
 		k := tracker.step(p.Contacts, p.Buttons&(1<<13) != 0, time.Now(), cfg.Touch)
 		if k >= 0 {
 			if a := cfg.Touch.Actions[mode][k]; a != "" {
+				if !actions.allow(time.Now()) {
+					suspendMapping("手势触发过快")
+					return
+				}
 				emit(Event{a, true})
 				emit(Event{a, false})
 				if a != "Mode" {
@@ -293,6 +366,10 @@ func handlePad(p Pad) {
 				row += 2
 				resolverState.used |= 1 << cfg.Layer
 			}
+			if !actions.allow(time.Now()) {
+				suspendMapping("出字触发过快")
+				return
+			}
 			tap(cfg.Rings[row][s.Sector : s.Sector+1])
 			playFeedback(LetterFeedback)
 		}
@@ -308,7 +385,22 @@ func handlePad(p Pad) {
 }
 func tick() {
 	now := time.Now()
-	dt := min(now.Sub(lastTick).Seconds(), .04)
+	expireInput(now)
+	if mouseReports.overflow {
+		suspendMapping("手柄信号异常")
+		return
+	}
+	if mouseReports.count > 0 {
+		batch := mouseReports
+		mouseReports.count = 0
+		for _, p := range batch.frames[:batch.count] {
+			handlePad(p)
+			if nativeMode || mode != 1 || editing {
+				break
+			}
+		}
+	}
+	dt := min(now.Sub(lastTick).Seconds(), .025)
 	lastTick = now
 	if visible && now.After(hideAt) && sticks[0].Sector < 0 && sticks[1].Sector < 0 {
 		hideOverlay()
@@ -339,7 +431,11 @@ func showOverlay(message string) {
 	}
 	if !visible || message != overlayNotice {
 		overlayNotice = message
-		height := 158
+		display := cfg.Display
+		if previewDisplay != nil {
+			display = *previewDisplay
+		}
+		height := 198
 		if message != "" {
 			height = 54
 		}
@@ -352,11 +448,16 @@ func showOverlay(message string) {
 		monitor := u("MonitorFromWindow", u("GetForegroundWindow"), 2)
 		u("GetMonitorInfoW", monitor, ptr(&mi))
 		r := mi.Work
-		region := g("CreateRoundRectRgn", 0, 0, 353, num(height+1), 24, 24)
+		scale := min(display.Overlay, int(r.R-r.L)*100/400, max(40, int(r.B-r.T-24)*100/height))
+		layouts[overlay] = canvasSize{400, height, scale}
+		height = scaled(height, scale)
+		width := scaled(400, scale)
+		u("SetLayeredWindowAttributes", overlay, 0, num(display.Alpha*255/100), 2)
+		region := g("CreateRoundRectRgn", 0, 0, num(width+1), num(height+1), 24, 24)
 		if region != 0 && u("SetWindowRgn", overlay, region, 0) == 0 {
 			g("DeleteObject", region)
 		}
-		u("SetWindowPos", overlay, num(-1), num((int(r.L)+int(r.R)-352)/2), num(int(r.B)-height-24), 352, num(height), 0x50)
+		u("SetWindowPos", overlay, num(-1), num((int(r.L)+int(r.R)-width)/2), num(int(r.B)-height-24), num(width), num(height), 0x50)
 		visible = true
 	}
 	hideAt = time.Now().Add(1200 * time.Millisecond)
@@ -370,12 +471,18 @@ func hideOverlay() {
 }
 func mainProc(h, m, w, l uintptr) uintptr {
 	switch m {
+	case 0x312:
+		if w == 900 && !nativeMode {
+			suspendMapping("键盘紧急停止")
+		}
+		return 0
 	case 0xff:
 		readRaw(l)
 	case 0xfe:
 		if w == 2 {
 			delete(devices, l)
 			if l == conn {
+				logEvent("手柄断开")
 				detachMotor(false)
 				conn = 0
 				reset()
@@ -384,11 +491,14 @@ func mainProc(h, m, w, l uintptr) uintptr {
 			}
 		} else if w == 1 && conn == 0 && known(l) {
 			conn = l
+			logEvent("手柄连接")
 			reset()
 		}
 		return 0
 	case 0x113:
-		tick()
+		if time.Since(lastTick) >= 15*time.Millisecond {
+			tick()
+		}
 		return 0
 	case 0xf:
 		paint(h, drawHome)
@@ -405,14 +515,16 @@ func mainProc(h, m, w, l uintptr) uintptr {
 			openEditor()
 		case 14:
 			openTouchEditor()
+		case 15:
+			openDisplay()
 		}
 		return 0
 	case 0x2b:
 		drawButton(l)
 		return 1
 	case 2:
-		detachMotor(true)
 		release()
+		detachMotor(true)
 		u("PostQuitMessage", 0)
 		return 0
 	}
@@ -453,12 +565,15 @@ func main() {
 		return
 	}
 	load()
+	go writeDiagnostics()
+	logEvent("StickType v0.2.0 启动")
 	instance = call(kernel, "GetModuleHandleW", 0)
 	register("StickTypeHome", mainProc)
 	register("StickTypeHint", overlayProc)
 	register("StickTypeSettings", editProc)
+	register("StickTypeDisplay", displayProc)
 	register("StickTypeTouch", touchProc)
-	mainWin = framed("StickTypeHome", "双弦 · DualSense 键鼠映射", 680, 539, 0, true)
+	mainWin = framed("StickTypeHome", "双弦 · DualSense 键鼠映射", 740, 590, 0, true)
 	if mainWin == 0 {
 		notice(0, "窗口创建失败")
 		return
@@ -478,6 +593,12 @@ func main() {
 	updateControls()
 	show(mainWin, 5)
 	u("UpdateWindow", mainWin)
+	emergencyKey = u("RegisterHotKey", mainWin, 900, 0x4003, 0x7a) != 0
+	refresh(mainWin)
+	if !emergencyKey {
+		statusNote = "Ctrl + Alt + F11 已被占用，请用手柄切换纯手柄模式"
+		refresh(mainWin)
+	}
 	lastTick = time.Now()
 	u("SetTimer", mainWin, 1, 16, 0)
 	var message msg
@@ -485,6 +606,15 @@ func main() {
 		v := int32(u("GetMessageW", ptr(&message), 0, 0, 0))
 		if v <= 0 {
 			break
+		}
+		// Dispatch raw input directly. Dialog navigation is only relevant for keyboard messages.
+		// WM_TIMER is low priority. Service the bounded mouse queue during continuous HID traffic too.
+		if message.M == 0xff && mode == 1 && !nativeMode && !editing && time.Since(lastTick) >= 16*time.Millisecond {
+			tick()
+		}
+		if message.M < 0x100 || message.M > 0x109 {
+			u("DispatchMessageW", ptr(&message))
+			continue
 		}
 		d := mainWin
 		if editing {
@@ -502,10 +632,9 @@ func framed(c, t string, w, h int, parent uintptr, minimize bool) uintptr {
 	if minimize {
 		style |= 0x20000
 	}
-	r := rect{R: int32(w), B: int32(h)}
-	u("AdjustWindowRectEx", ptr(&r), style, 0, 0)
-	width, height := int(r.R-r.L), int(r.B-r.T)
-	x := (int(u("GetSystemMetrics", 0)) - width) / 2
-	y := (int(u("GetSystemMetrics", 1)) - height) / 2
-	return window(0, c, t, style, x, max(0, y), width, height, parent, 0)
+	hwnd := window(0x80000, c, t, style|0x2000000, 0, 0, w, h, parent, 0)
+	if hwnd != 0 {
+		resizePanel(hwnd, w, h, style)
+	}
+	return hwnd
 }

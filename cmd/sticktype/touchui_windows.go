@@ -6,23 +6,10 @@ import (
 	"strings"
 )
 
-var touchMode, touchOn, motorOn, swipeEdit, slopEdit, holdEdit uintptr
-var gestureEdits [gestureCount]uintptr
+var touchOn, motorOn, swipeEdit, slopEdit, holdEdit uintptr
 var pulseEdits [feedbackCount][4]uintptr
-var shownMode int
 var outputStatus string
-var actionOptions = []string{"停用", "空格 / 首选词", "退格", "回车", "取消", "鼠标左键", "鼠标右键", "鼠标中键", "滚轮向上", "滚轮向下", "切换模式", "− / 上一页", "= / 下一页", "Up", "Down", "Left", "Right", "Ctrl+C", "Ctrl+V", "Ctrl+Z", "Alt+Left", "Alt+Right", "PageUp", "PageDown", "Win+Space", "Win+PrintScreen", "Win+Shift+S"}
-var optionValues = []string{"", "Space", "Backspace", "Enter", "Escape", "MouseLeft", "MouseRight", "MouseMiddle", "WheelUp", "WheelDown", "Mode", "Minus", "Equals", "Up", "Down", "Left", "Right", "Ctrl+C", "Ctrl+V", "Ctrl+Z", "Alt+Left", "Alt+Right", "PageUp", "PageDown", "Win+Space", "Win+PrintScreen", "Win+Shift+S"}
 
-func actionValue(s string) string {
-	s = strings.TrimSpace(s)
-	for i, v := range actionOptions {
-		if s == v {
-			return optionValues[i]
-		}
-	}
-	return s
-}
 func check(t string, id, x, y, w int, b bool) uintptr {
 	v := control(editor, "BUTTON", t, id, x, y, w, 26, 0x10003)
 	if b {
@@ -31,23 +18,6 @@ func check(t string, id, x, y, w int, b bool) uintptr {
 	return v
 }
 func checked(h uintptr) bool { return send(h, 0xf0, 0, 0) == 1 }
-func loadGestureFields() {
-	for i, a := range draft.Touch.Actions[shownMode] {
-		s := a
-		for j, v := range optionValues {
-			if a == v {
-				s = actionOptions[j]
-				break
-			}
-		}
-		setText(gestureEdits[i], s)
-	}
-}
-func storeGestureFields() {
-	for i, h := range gestureEdits {
-		draft.Touch.Actions[shownMode][i] = actionValue(readText(h))
-	}
-}
 func openTouchEditor() {
 	if editing {
 		return
@@ -63,13 +33,7 @@ func openTouchEditor() {
 	u("EnableWindow", mainWin, 0)
 	touchOn = check("启用触控手势", 100, 32, 63, 153, cfg.Touch.Enabled)
 	motorOn = check("启用振动反馈", 101, 418, 63, 170, cfg.Haptics.Enabled)
-	touchMode = combo(titles[:], 102, 186, 62, 184, false)
-	shownMode = mode
-	selectItem(touchMode, mode)
-	for i := range gestureEdits {
-		gestureEdits[i] = combo(actionOptions, 110+i, 139, 113+i*35, 231, true)
-	}
-	loadGestureFields()
+	button(editor, "保存并设置手势", 162, 36, 294, 330)
 	for i, p := range cfg.Haptics.Events {
 		for j, v := range []int{p.Left, p.Right, p.Millis, p.Count} {
 			pulseEdits[i][j] = edit(strconv.Itoa(v), 130+i*4+j, 493+j*54, 155+i*51, 48)
@@ -84,7 +48,7 @@ func openTouchEditor() {
 	outputStatus = hardwareState()
 	u("SetTimer", editor, 2, 400, 0)
 	show(editor, 5)
-	u("SetFocus", touchMode)
+	u("SetFocus", touchOn)
 }
 func readInt(h uintptr, label string) (int, error) {
 	v, e := strconv.Atoi(strings.TrimSpace(readText(h)))
@@ -105,7 +69,7 @@ func readPulse(i int) (Pulse, error) {
 	return p, p.validate()
 }
 func storeTouch() error {
-	storeGestureFields()
+
 	draft.Touch.Enabled = checked(touchOn)
 	draft.Haptics.Enabled = checked(motorOn)
 	var e error
@@ -132,10 +96,11 @@ func drawTouch(dc uintptr, w, h int) {
 	draw(dc, "触控与振动", 24, 10, 400, 42, 26, 700, ink, false)
 	box(dc, 18, 98, 371, 380, 20, white)
 	box(dc, 402, 98, 385, 380, 20, white)
-	for i, name := range gestureNames {
-		draw(dc, name, 33, 111+i*35, 102, 27, 15, 500, ink, false)
-	}
-	draw(dc, "抬手触发。可选动作，也可输入 Ctrl+S 等快捷键。", 33, 358, 350, 24, 13, 400, muted, false)
+	draw(dc, "手势灵敏度", 35, 111, 290, 36, 21, 600, ink, false)
+	draw(dc, "轻点容差小，触点轻微移动也会取消轻点。", 35, 160, 340, 27, 15, 400, muted, false)
+	draw(dc, "滑动距离小，手指滑动较短就可以触发。", 35, 195, 340, 27, 15, 400, muted, false)
+	draw(dc, "长触时间越短，越容易触发长触。", 35, 230, 340, 27, 15, 400, muted, false)
+	draw(dc, "在按键映射中为 7 种手势分别选功能。", 35, 341, 345, 29, 15, 500, muted, false)
 	for i, name := range []string{"轻点容差 %", "滑动距离 %", "长触时间 ms"} {
 		draw(dc, name, 33+i*115, 393, 110, 24, 14, 600, muted, false)
 	}
@@ -172,10 +137,6 @@ func touchProc(h, m, w, l uintptr) uintptr {
 	case 0x111:
 		id := int(w & 65535)
 		switch {
-		case id == 102 && w>>16 == 1:
-			storeGestureFields()
-			shownMode = index(touchMode)
-			loadGestureFields()
 		case id >= 150 && id < 150+feedbackCount:
 			p, e := readPulse(id - 150)
 			if e != nil {
@@ -187,13 +148,20 @@ func touchProc(h, m, w, l uintptr) uintptr {
 				return 0
 			}
 			motor.send(motorRequest{Pulse: p})
-		case id == 161:
+		case id == 161 || id == 162:
 			if e := storeTouch(); e != nil {
 				notice(h, e.Error())
 				return 0
 			}
 			cfg = draft
 			closeEditor()
+			if id == 162 {
+				openEditor()
+				if editing {
+					selectionKind = 2
+					syncSelection()
+				}
+			}
 		case id == 160 || id == 2:
 			closeEditor()
 		}

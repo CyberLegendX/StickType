@@ -71,6 +71,7 @@ func (o *hidOutput) write(left, right int) error {
 		}
 	}
 	if err != nil || n != uint32(len(data)) {
+		logEvent("振动报告写入失败")
 		o.close()
 		return fmt.Errorf("振动报告写入失败（%d/%d，%v）", n, len(data), err)
 	}
@@ -81,6 +82,7 @@ var motor *motorSession
 var nextProbe time.Time
 var fullTouch bool
 var ioNote string
+var probes int
 
 func outputFromRaw(dev uintptr, bt bool) (*hidOutput, error) {
 	var n uint32
@@ -123,7 +125,8 @@ func routeDevice(dev uintptr, bt, full bool) {
 		motor = newMotorSession(o.write, o.close)
 		ioNote = ""
 	}
-	if bt && !full && motor != nil && (cfg.Touch.Enabled || cfg.Haptics.Enabled) && !nativeMode && !now.Before(nextProbe) {
+	if bt && !full && probes < 3 && motor != nil && (cfg.Touch.Enabled || cfg.Haptics.Enabled) && !nativeMode && !now.Before(nextProbe) {
+		probes++
 		motor.send(motorRequest{probe: true})
 		nextProbe = now.Add(3 * time.Second)
 	}
@@ -139,6 +142,7 @@ func detachMotor(wait bool) {
 		}
 		motor = nil
 	}
+	probes = 0
 	fullTouch = false
 	ioNote = ""
 	nextProbe = time.Time{}

@@ -2,12 +2,13 @@ name: Publish Windows release
 
 on:
   push:
-    branches: [main]
-    paths:
-      - .github/workflows/windows-release.yml
+    tags: ['v*']
   workflow_dispatch:
-  release:
-    types: [published]
+    inputs:
+      tag:
+        description: Existing version tag
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -20,7 +21,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || 'v0.1.0' }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -39,7 +40,8 @@ jobs:
           mkdir -p dist
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o dist/StickType-win11-x64.exe ./cmd/sticktype
           git archive --format=zip --prefix="StickType-$version/" -o "dist/StickType-$version-source.zip" "$RELEASE_TAG"
-          cp licenses/Go-LICENSE.txt dist/
+          cp licenses/Go-LICENSE.txt CHANGELOG.md dist/
+          awk '/^## / {if (seen) exit; seen=1} seen' CHANGELOG.md > release-notes.md
           cd dist
           sha256sum StickType-win11-x64.exe "StickType-$version-source.zip" > "StickType-$version-SHA256SUMS.txt"
       - name: Upload release downloads
@@ -50,5 +52,5 @@ jobs:
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/*
           else
-            gh release create "$RELEASE_TAG" --verify-tag --title "双弦 StickType $RELEASE_TAG" --notes "适用于 Windows 11 x64 的免安装版本。功能表、默认按键和构建方法见仓库 README。" dist/*
+            gh release create "$RELEASE_TAG" --verify-tag --title "双弦 StickType $RELEASE_TAG" --notes-file release-notes.md dist/*
           fi

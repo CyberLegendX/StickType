@@ -54,22 +54,33 @@ func (s *motorSession) run(write func(int, int) error, closeDevice func()) {
 	defer timer.Stop()
 	var next <-chan time.Time
 	var playing bool
+	failures := 0
 	var p Pulse
 	arm := func(d time.Duration) { timer.Reset(d); next = timer.C }
 	stop := func() {
 		next = nil
-		p.Count = 0
-		if playing {
-			if set(0, 0) {
-				playing = false
-			} else {
-				arm(200 * time.Millisecond)
+		if !playing {
+			return
+		}
+		if set(0, 0) {
+			playing = false
+			if p.Count > 0 {
+				arm(65 * time.Millisecond)
 			}
+			return
+		}
+		p.Count = 0
+		failures++
+		if failures < 3 {
+			arm(200 * time.Millisecond)
+		} else {
+			playing = false
 		}
 	}
 	start := func() {
 		playing = true
 		if !set(p.Left, p.Right) {
+			p.Count = 0
 			stop()
 			return
 		}
@@ -91,23 +102,16 @@ func (s *motorSession) run(write func(int, int) error, closeDevice func()) {
 				continue
 			}
 			if r.Count <= 0 || r.Left+r.Right == 0 {
+				p.Count = 0
 				stop()
 				continue
 			}
+			failures = 0
 			p = r.Pulse
 			start()
 		case <-next:
 			if playing {
-				if !set(0, 0) {
-					p.Count = 0
-					arm(200 * time.Millisecond)
-					continue
-				}
-				playing = false
-				next = nil
-				if p.Count > 0 {
-					arm(65 * time.Millisecond)
-				}
+				stop()
 			} else {
 				start()
 			}

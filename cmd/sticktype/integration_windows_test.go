@@ -43,10 +43,20 @@ func TestExecutableControls(t *testing.T) {
 	if d == 0 {
 		t.Fatal("editor")
 	}
-	selectItem(item(d, 52), 11)
-	selectItem(item(d, 53), 1)
+	cmd(d, 231)
+	cmd(d, 211)
+	cmd(d, 200)
 	setText(item(d, 54), "Ctrl+Shift+S")
-	cmd(d, 61)
+	cmd(d, 232)
+	cmd(d, 220)
+	setText(item(d, 54), "Ctrl+Shift+P")
+	cmd(d, 241)
+	cmd(d, 252)
+	cmd(d, 262)
+	cmd(d, 230)
+	cmd(d, 204)
+	cmd(d, 253)
+	cmd(d, 265)
 	setText(item(d, 56), "81")
 	cmd(d, 71)
 	if find("StickTypeSettings") != 0 {
@@ -54,7 +64,7 @@ func TestExecutableControls(t *testing.T) {
 	}
 	b, e := os.ReadFile(filepath.Join(os.Getenv("LOCALAPPDATA"), "StickType", "settings.json"))
 	var c Config
-	if e != nil || json.Unmarshal(b, &c) != nil || c.Maps[0][chord(11, 0)] != "Ctrl+Shift+S" || c.Threshold != 81 {
+	if e != nil || json.Unmarshal(b, &c) != nil || c.Maps[0][chord(11, 0)] != "Ctrl+Shift+S" || c.Maps[1][chord(4)] != "Win+Tab" || c.Threshold != 81 {
 		t.Fatalf("bad saved mapping %v %s", e, b)
 	}
 	cmd(h, 13)
@@ -70,11 +80,9 @@ func TestExecutableControls(t *testing.T) {
 	if d == 0 {
 		t.Fatal("touch editor")
 	}
-	setText(item(d, 110), "Ctrl+Shift+P")
+
 	setText(item(d, 105), "32")
-	selectItem(item(d, 102), 1)
-	send(d, 0x111, 102|(1<<16), item(d, 102))
-	setText(item(d, 110), "MouseMiddle")
+
 	setText(item(d, 130), "42")
 	setText(item(d, 131), "71")
 	setText(item(d, 132), "120")
@@ -96,6 +104,32 @@ func TestExecutableControls(t *testing.T) {
 	if string(after) != string(b) {
 		t.Fatal("cancel persisted edits")
 	}
+	cmd(h, 15)
+	d = find("StickTypeDisplay")
+	if d == 0 {
+		t.Fatal("display settings")
+	}
+	setText(item(d, 420), "110")
+	setText(item(d, 421), "90")
+	setText(item(d, 422), "150")
+	setText(item(d, 423), "75")
+	cmd(d, 430)
+	var r rect
+	u("GetWindowRect", find("StickTypeHint"), ptr(&r))
+	if r.R-r.L != 600 || r.B-r.T != 297 {
+		t.Fatal("preview dimensions", r)
+	}
+	cmd(d, 71)
+	data, _ := os.ReadFile(configFile())
+	if json.Unmarshal(data, &c) != nil || c.Display != (Display{110, 90, 150, 75}) {
+		t.Fatal("display settings persistence")
+	}
+	cmd(h, 13)
+	d = find("StickTypeSettings")
+	if d == 0 {
+		t.Fatal("resized home")
+	}
+	cmd(d, 72)
 	send(h, 0x10, 0, 0)
 }
 func TestInjectedPinyinAndPointer(t *testing.T) {
@@ -287,6 +321,7 @@ func TestUpgradeExistingSettings(t *testing.T) {
 	json.Unmarshal(data, &raw)
 	delete(raw, "Touch")
 	delete(raw, "Haptics")
+	delete(raw, "Display")
 	data, _ = json.Marshal(raw)
 	if err := os.MkdirAll(filepath.Dir(configFile()), 0700); err != nil {
 		t.Fatal(err)
@@ -295,7 +330,7 @@ func TestUpgradeExistingSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	load()
-	if cfg.Threshold != 88 || cfg.Maps[1][chord(7)] != "" || cfg.Touch != defaultTouch() || cfg.Haptics != defaultHaptics() {
+	if cfg.Display != defaultDisplay || cfg.Threshold != 88 || cfg.Maps[1][chord(7)] != "" || cfg.Touch != defaultTouch() || cfg.Haptics != defaultHaptics() {
 		t.Fatal("old settings lost")
 	}
 	cfg.Touch.Actions[0][0] = ""
@@ -340,4 +375,46 @@ func TestWindowsShortcutDelivery(t *testing.T) {
 			t.Fatalf("expected WM_HOTKEY for VK %d, got %#v", v.vk, m)
 		}
 	}
+}
+
+func TestMouseWatchdog(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	cfg = defaultConfig()
+	mode = 1
+	nativeMode = false
+	overlay = 0
+	conn = 1
+	reset()
+	handlePad(Pad{})
+	handlePad(Pad{Buttons: 1 << 7, Axes: [4]float64{0, 0, 1, 0}})
+	if clickRefs["MouseLeft"] != 1 {
+		t.Fatal("expected drag")
+	}
+	lastReport = time.Now().Add(-300 * time.Millisecond)
+	tick()
+	if !waiting || clickRefs["MouseLeft"] != 0 || latest != (Pad{}) {
+		t.Fatal("stale input remained active")
+	}
+	handlePad(Pad{Axes: [4]float64{0, 0, 1, 0}})
+	if !waiting {
+		t.Fatal("resumed with tilted stick")
+	}
+	handlePad(Pad{})
+	for i := 0; i < 40; i++ {
+		mouseReports.push(Pad{Buttons: uint32(i % 2)})
+	}
+	tick()
+	if !nativeMode {
+		t.Fatal("overload did not suspend mapping")
+	}
+	nativeMode = false
+	reset()
+	mainProc(0, 0x312, 900, 0)
+	if !nativeMode {
+		t.Fatal("emergency stop")
+	}
+	nativeMode = false
+	mode = 0
+	reset()
 }

@@ -81,7 +81,6 @@ func readText(h uintptr) string {
 	return syscall.UTF16ToString(b)
 }
 func send(h uintptr, m, w, l uintptr) uintptr { return u("SendMessageW", h, m, w, l) }
-func sendString(h, m uintptr, s string)       { p := str(s); send(h, m, 0, ptr(p)); runtime.KeepAlive(p) }
 func refresh(h uintptr) {
 	if h != 0 {
 		u("InvalidateRect", h, 0, 0)
@@ -110,7 +109,11 @@ func font(size, weight int) uintptr {
 	if f := fonts[k]; f != 0 {
 		return f
 	}
-	s := str("Microsoft YaHei UI")
+	family := "Microsoft YaHei UI"
+	if syscall.NewLazyDLL("ntdll.dll").NewProc("wine_get_version").Find() == nil {
+		family = "Noto Sans CJK SC"
+	}
+	s := str(family)
 	v := g("CreateFontW", num(-size), 0, 0, 0, num(weight), 0, 0, 0, 1, 0, 0, 5, 0, ptr(s))
 	runtime.KeepAlive(s)
 	fonts[k] = v
@@ -147,7 +150,14 @@ func paint(h uintptr, fn func(uintptr, int, int)) {
 	mem := g("CreateCompatibleDC", dc)
 	bm := g("CreateCompatibleBitmap", dc, uintptr(r.R), uintptr(r.B))
 	old := g("SelectObject", mem, bm)
-	fn(mem, int(r.R), int(r.B))
+	if c, ok := layouts[h]; ok && r.R > 0 && r.B > 0 {
+		state := g("SaveDC", mem)
+		transform(mem, c, int(r.R), int(r.B))
+		fn(mem, c.width, c.height)
+		g("RestoreDC", mem, state)
+	} else {
+		fn(mem, int(r.R), int(r.B))
+	}
 	g("BitBlt", dc, 0, 0, uintptr(r.R), uintptr(r.B), mem, 0, 0, 0xCC0020)
 	g("SelectObject", mem, old)
 	g("DeleteObject", bm)

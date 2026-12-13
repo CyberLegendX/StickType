@@ -60,7 +60,12 @@ func decode(b []byte) (p Pad, ok bool) {
 	return p, true
 }
 
+type Display struct{ Window, Opacity, Overlay, Alpha int }
+
+var defaultDisplay = Display{100, 100, 140, 94}
+
 type Config struct {
+	Display          Display
 	ShortcutRevision int
 	Threshold        int
 	Speed            int
@@ -79,7 +84,7 @@ func chord(idx ...int) string {
 	return strconv.Itoa(int(m))
 }
 func defaultConfig() Config {
-	c := Config{Touch: defaultTouch(), Haptics: defaultHaptics(), Threshold: 75, Speed: 1100, Layer: 4, Rings: [4]string{"aiueongs", "hztlryjx", "bdfkpqwc", "mv012345"}}
+	c := Config{Display: defaultDisplay, Touch: defaultTouch(), Haptics: defaultHaptics(), Threshold: 75, Speed: 1100, Layer: 4, Rings: [4]string{"aiueongs", "hztlryjx", "bdfkpqwc", "mv012345"}}
 	for i := 0; i < 2; i++ {
 		m := map[string]string{chord(9): "Mode", chord(1): "Space", chord(2): "Backspace", chord(3): "Enter", chord(0): "Escape", chord(15): "Up", chord(16): "Right", chord(17): "Down", chord(18): "Left", chord(5, 0): "Ctrl+C", chord(5, 1): "Ctrl+V", chord(5, 2): "Ctrl+Z", chord(5, 3): "Ctrl+A", chord(8): "Win+Space"}
 		c.Maps[i] = m
@@ -207,6 +212,10 @@ func validAction(s string) error {
 	return err
 }
 func (c Config) validate() error {
+	d := c.Display
+	if d.Window < 80 || d.Window > 160 || d.Opacity < 50 || d.Opacity > 100 || d.Overlay < 80 || d.Overlay > 220 || d.Alpha < 20 || d.Alpha > 100 {
+		return fmt.Errorf("显示参数超出范围")
+	}
 	if e := c.Touch.validate(); e != nil {
 		return e
 	}

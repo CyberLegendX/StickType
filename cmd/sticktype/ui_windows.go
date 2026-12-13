@@ -13,18 +13,20 @@ var homeMode, homePause uintptr
 var titles = [2]string{"双摇杆打字", "鼠标控制"}
 
 func control(h uintptr, c, t string, id, x, y, w, height int, style uintptr) uintptr {
-	v := window(0, c, t, 0x50000000|style, x, y, w, height, h, uintptr(id))
-	send(v, 0x30, font(15, 400), 1)
+	scale := layouts[h].scale
+	v := window(0, c, t, 0x50000000|style, scaled(x, scale), scaled(y, scale), scaled(w, scale), scaled(height, scale), h, uintptr(id))
+	send(v, 0x30, font(scaled(16, scale), 400), 1)
 	return v
 }
 func button(h uintptr, t string, id, x, y, w int) uintptr {
 	return control(h, "BUTTON", t, id, x, y, w, 36, 0x1000b)
 }
 func initHome() {
-	homeMode = button(mainWin, "", 11, 28, 478, 162)
-	homePause = button(mainWin, "", 12, 202, 478, 110)
-	button(mainWin, "触控与振动", 14, 334, 478, 151)
-	button(mainWin, "自定义映射", 13, 497, 478, 155)
+	homeMode = button(mainWin, "", 11, 24, 526, 148)
+	homePause = button(mainWin, "", 12, 182, 526, 113)
+	button(mainWin, "触控与振动", 14, 420, 526, 144)
+	button(mainWin, "显示设置", 15, 305, 526, 105)
+	button(mainWin, "按键映射", 13, 574, 526, 142)
 }
 func updateControls() {
 	setText(homeMode, []string{"切换到鼠标", "切换到打字"}[mode])
@@ -44,16 +46,27 @@ func drawButton(lp uintptr) {
 		Data                          uintptr
 	})(unsafe.Pointer(lp))
 	w, h := int(d.R.R-d.R.L), int(d.R.B-d.R.T)
+	scale := layouts[u("GetParent", d.H)].scale
+	if scale == 0 {
+		scale = 100
+	}
 	col, fg := light, accent
-	if d.ID == 11 || d.ID == 61 || d.ID == 71 {
+	if d.ID == 11 || d.ID == 161 || d.ID == 71 {
 		col, fg = accent, white
+	}
+	if d.ID >= 200 && d.ID < 400 {
+		drawMappingButton(d.DC, int(d.ID), readText(d.H), w, h, scale, d.State)
+		return
+	}
+	if d.State&4 != 0 {
+		col, fg = bg, muted
 	}
 	if d.State&1 != 0 {
 		col, fg = muted, white
 	}
 	box(d.DC, 0, 0, w, h, 0, bg)
 	box(d.DC, 0, 0, w-1, h-1, 14, col)
-	draw(d.DC, readText(d.H), 0, 0, w, h, 15, 600, fg, true)
+	draw(d.DC, readText(d.H), 0, 0, w, h, scaled(16, scale), 600, fg, true)
 	if d.State&16 != 0 {
 		r := rect{4, 4, int32(w - 4), int32(h - 4)}
 		u("DrawFocusRect", d.DC, ptr(&r))
@@ -71,9 +84,9 @@ func wheel(dc uintptr, x, y, r, side int, compact bool) {
 		if sticks[side].Sector == n {
 			col, fg = accent, white
 		}
-		sz := 32
+		sz := 40
 		if compact {
-			sz = 23
+			sz = 35
 		}
 		box(dc, px-sz/2, py-sz/2, sz, sz, sz, col)
 		draw(dc, strings.ToUpper(ring[n:n+1]), px-sz/2, py-sz/2, sz, sz, sz*55/100, 600, fg, true)
@@ -99,9 +112,9 @@ func drawOverlay(dc uintptr, w, h int) {
 	if alt {
 		layer = "扩展字母层"
 	}
-	draw(dc, layer, 0, 4, w, 24, 13, 600, muted, true)
-	wheel(dc, 95, 88, 48, 0, true)
-	wheel(dc, w-95, 88, 48, 1, true)
+	draw(dc, layer, 0, 3, w, 24, 15, 600, muted, true)
+	wheel(dc, 99, 109, 64, 0, true)
+	wheel(dc, w-99, 109, 64, 1, true)
 }
 func drawHome(dc uintptr, w, h int) {
 	box(dc, 0, 0, w, h, 0, bg)
@@ -116,9 +129,9 @@ func drawHome(dc uintptr, w, h int) {
 	if nativeMode {
 		state = "纯手柄模式"
 	}
-	box(dc, 521, 32, 131, 32, 32, light)
-	draw(dc, state, 521, 32, 131, 32, 14, 600, accent, true)
-	box(dc, 28, 92, 624, 266, 24, white)
+	box(dc, 579, 32, 137, 32, 32, light)
+	draw(dc, state, 579, 32, 137, 32, 14, 600, accent, true)
+	box(dc, 24, 92, 692, 310, 24, white)
 	if nativeMode {
 		draw(dc, "纯手柄输入", 50, 117, 565, 40, 24, 700, ink, false)
 		draw(dc, "游戏直接读取 DualSense 按键、摇杆和触控板。", 50, 184, 565, 35, 18, 500, muted, false)
@@ -132,11 +145,11 @@ func drawHome(dc uintptr, w, h int) {
 		if alt {
 			layer = "扩展字母层"
 		}
-		draw(dc, layer, 480, 112, 146, 24, 14, 600, accent, true)
-		wheel(dc, 186, 232, 62, 0, false)
-		wheel(dc, 494, 232, 62, 1, false)
-		draw(dc, "左摇杆", 116, 319, 140, 26, 15, 600, muted, true)
-		draw(dc, "右摇杆", 424, 319, 140, 26, 15, 600, muted, true)
+		draw(dc, layer, 545, 112, 146, 24, 14, 600, accent, true)
+		wheel(dc, 202, 252, 80, 0, false)
+		wheel(dc, 538, 252, 80, 1, false)
+		draw(dc, "左摇杆", 132, 362, 140, 26, 15, 600, muted, true)
+		draw(dc, "右摇杆", 468, 362, 140, 26, 15, 600, muted, true)
 	} else {
 		draw(dc, "右摇杆", 53, 166, 120, 39, 25, 700, ink, false)
 		draw(dc, "移动指针", 190, 170, 220, 33, 18, 500, muted, false)
@@ -157,10 +170,13 @@ func drawHome(dc uintptr, w, h int) {
 	if statusNote != "" {
 		sub = statusNote
 	}
-	draw(dc, line, 30, 366, 625, 28, 16, 600, ink, false)
-	draw(dc, sub, 30, 395, 625, 23, 14, 400, muted, false)
-	draw(dc, shortcutsHint(), 30, 424, 625, 23, 14, 600, accent, false)
-	draw(dc, nativeHint(), 30, 448, 625, 23, 14, 500, muted, false)
+	draw(dc, line, 30, 409, 685, 28, 16, 600, ink, false)
+	draw(dc, sub, 30, 438, 685, 23, 14, 400, muted, false)
+	draw(dc, shortcutsHint(), 30, 466, 685, 23, 14, 600, accent, false)
+	draw(dc, nativeHint(), 30, 490, 380, 23, 15, 500, muted, false)
+	if emergencyKey {
+		draw(dc, "紧急停止   Ctrl + Alt + F11", 475, 490, 240, 23, 14, 600, accent, true)
+	}
 }
 func boolValue(v bool) uintptr {
 	if v {
@@ -227,189 +243,18 @@ func displayAction(a string) string {
 }
 
 var draft Config
-var edMode, list, b1, b2, act, layerKey, thresh, speed uintptr
-var rows []int
-var rings [4]uintptr
 
-func combo(t []string, id, x, y, w int, edit bool) uintptr {
-	style := uintptr(0x210103)
-	if edit {
-		style = 0x210102
-	}
-	h := control(editor, "COMBOBOX", "", id, x, y, w, 240, style)
-	for _, v := range t {
-		sendString(h, 0x143, v)
-	}
-	selectItem(h, 0)
-	return h
-}
-func index(h uintptr) int         { return int(int32(send(h, 0x147, 0, 0))) }
-func selectItem(h uintptr, n int) { send(h, 0x14e, num(n), 0) }
 func edit(t string, id, x, y, w int) uintptr {
 	h := control(editor, "EDIT", t, id, x, y, w, 26, 0x810080)
 	return h
 }
-func openEditor() {
-	if editing {
-		return
-	}
-	draft = cfg
-	for i, m := range cfg.Maps {
-		draft.Maps[i] = map[string]string{}
-		for k, v := range m {
-			draft.Maps[i][k] = v
-		}
-	}
-	editor = framed("StickTypeSettings", "自定义映射 · 双弦", 724, 564, mainWin, false)
-	if editor == 0 {
-		return
-	}
-	editing = true
-	reset()
-	rounded(editor)
-	u("EnableWindow", mainWin, 0)
-	edMode = combo(titles[:], 50, 24, 63, 270, false)
-	selectItem(edMode, mode)
-	list = control(editor, "LISTBOX", "", 51, 24, 99, 270, 322, 0xa10101)
-	b1 = combo(buttons, 52, 316, 98, 168, false)
-	b2 = combo(append([]string{"无"}, buttons...), 53, 502, 98, 192, false)
-	act = combo([]string{"Space", "Backspace", "Enter", "Escape", "Ctrl+C", "Ctrl+V", "Ctrl+Z", "Ctrl+A", "Win+Space", "Win+PrintScreen", "Alt+Tab", "Win+Shift+S", nativeAction, "Mode", "MouseLeft", "MouseRight", "MouseMiddle", "WheelUp", "WheelDown", "Tab", "PageUp", "PageDown", "Minus", "Equals"}, 54, 316, 163, 378, true)
-	button(editor, "写入映射", 61, 316, 231, 133)
-	button(editor, "移除所选", 62, 462, 231, 133)
-	layerKey = combo(buttons, 55, 316, 319, 108, false)
-	selectItem(layerKey, cfg.Layer)
-	thresh = edit(strconv.Itoa(cfg.Threshold), 56, 440, 319, 95)
-	speed = edit(strconv.Itoa(cfg.Speed), 57, 555, 319, 140)
-	for i, r := range cfg.Rings {
-		rings[i] = edit(r, 80+i, 316+i%2*194, 390+i/2*42, 181)
-	}
-	button(editor, "保存并应用", 71, 547, 503, 148)
-	button(editor, "取消", 72, 437, 503, 98)
-	fillList()
-	show(editor, 5)
-	u("SetForegroundWindow", editor)
-	u("SetFocus", edMode)
-}
-func fillList() {
-	m := draft.Maps[index(edMode)]
-	rows = nil
-	for k := range m {
-		n, _ := strconv.Atoi(k)
-		rows = append(rows, n)
-	}
-	sort.Ints(rows)
-	send(list, 0x184, 0, 0)
-	for _, n := range rows {
-		sendString(list, 0x180, label(uint32(n))+"   →   "+displayAction(m[strconv.Itoa(n)]))
-	}
-}
-func loadRow() {
-	i := int(int32(send(list, 0x188, 0, 0)))
-	if i < 0 || i >= len(rows) {
-		return
-	}
-	n := rows[i]
-	found := false
-	selectItem(b2, 0)
-	for j := range buttons {
-		if n&(1<<j) != 0 {
-			if !found {
-				selectItem(b1, j)
-				found = true
-			} else {
-				selectItem(b2, j+1)
-			}
-		}
-	}
-	setText(act, draft.Maps[index(edMode)][strconv.Itoa(n)])
-}
 func closeEditor() {
 	editing = false
+	previewDisplay = nil
+	delete(layouts, editor)
 	u("EnableWindow", mainWin, 1)
 	u("DestroyWindow", editor)
 	editor = 0
 	u("SetForegroundWindow", mainWin)
 	reset()
-}
-func editProc(h, m, w, l uintptr) uintptr {
-	switch m {
-	case 0x10:
-		closeEditor()
-		return 0
-	case 0x2b:
-		drawButton(l)
-		return 1
-	case 0x14:
-		return 1
-	case 0xf:
-		paint(h, func(dc uintptr, w, h int) {
-			box(dc, 0, 0, w, h, 0, bg)
-			draw(dc, "自定义映射", 24, 12, 400, 40, 25, 700, ink, false)
-			draw(dc, "手柄按键", 316, 67, 170, 26, 14, 600, muted, false)
-			draw(dc, "组合按键（可选）", 502, 67, 192, 26, 14, 600, muted, false)
-			draw(dc, "输出动作或键盘快捷键", 316, 132, 376, 26, 14, 600, muted, false)
-			draw(dc, "可选“切换纯手柄”，也可输入 Win+PrtSc 等快捷键", 316, 194, 380, 25, 13, 400, muted, false)
-			draw(dc, "字母层按键", 316, 287, 120, 26, 14, 600, muted, false)
-			draw(dc, "出字阈值 %", 440, 287, 111, 26, 14, 600, muted, false)
-			draw(dc, "鼠标速度 px/s", 555, 287, 148, 26, 14, 600, muted, false)
-			draw(dc, "字母圈 · 从正上方顺时针，各 8 个字符", 316, 357, 380, 26, 14, 600, muted, false)
-			draw(dc, "上排为主层，下排为扩展层；左、右列对应两个摇杆。", 316, 462, 395, 25, 13, 400, muted, false)
-			draw(dc, "选择映射即可查看或修改。", 24, 430, 282, 25, 14, 400, muted, false)
-			draw(dc, "设置期间已暂停手柄输出", 24, 506, 300, 27, 14, 600, accent, false)
-		})
-		return 0
-	case 0x111:
-		id, code := w&65535, w>>16
-		switch id {
-		case 50:
-			if code == 1 {
-				fillList()
-			}
-		case 51:
-			if code == 1 {
-				loadRow()
-			}
-		case 61:
-			a := strings.TrimSpace(readText(act))
-			if e := validButtonAction(a); e != nil {
-				notice(h, e.Error())
-				return 0
-			}
-			i, j := index(b1), index(b2)-1
-			if i == j {
-				notice(h, "请选两个不同的手柄按键")
-				return 0
-			}
-			k := chord(i)
-			if j >= 0 {
-				k = chord(i, j)
-			}
-			draft.Maps[index(edMode)][k] = a
-			fillList()
-		case 62:
-			i := int(int32(send(list, 0x188, 0, 0)))
-			if i >= 0 && i < len(rows) {
-				delete(draft.Maps[index(edMode)], strconv.Itoa(rows[i]))
-				fillList()
-			}
-		case 71:
-			draft.Layer = index(layerKey)
-			draft.Threshold, _ = strconv.Atoi(readText(thresh))
-			draft.Speed, _ = strconv.Atoi(readText(speed))
-			for i, v := range rings {
-				draft.Rings[i] = strings.ToLower(strings.TrimSpace(readText(v)))
-			}
-			if e := save(draft); e != nil {
-				notice(h, e.Error())
-				return 0
-			}
-			cfg = draft
-			statusNote = ""
-			closeEditor()
-		case 72, 2:
-			closeEditor()
-		}
-		return 0
-	}
-	return u("DefWindowProcW", h, m, w, l)
 }
