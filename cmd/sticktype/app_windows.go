@@ -28,6 +28,7 @@ var visible bool
 var overlayNotice string
 var statusNote string
 var tracker gestureTracker
+var touchDX, touchDY int
 var mouseReports mouseStream
 var actions outputBudget
 var lastReport time.Time
@@ -82,6 +83,7 @@ func load() {
 	statusNote = "设置读取失败，本次使用默认布局"
 }
 func reset() {
+	touchDX, touchDY = 0, 0
 	tracker = gestureTracker{}
 	mouseReports = mouseStream{}
 	actions = outputBudget{}
@@ -103,9 +105,13 @@ func reset() {
 		}
 	}
 	resolverState.setup(bindings)
-	if !nativeMode && mode == 0 {
+	if !nativeMode {
 		for i, b := range resolverState.bindings {
-			if b.mask == 1<<cfg.Layer {
+			// Delay an L1 shortcut until release so a two-finger chord can consume it.
+			// Preserve immediate mouse buttons for dragging, and the native-mode escape.
+			l1Shortcut := cfg.Touch.Enabled && b.mask == extendedButton &&
+				b.act != "MouseLeft" && b.act != "MouseRight" && b.act != "MouseMiddle" && b.act != nativeAction
+			if l1Shortcut || mode == 0 && b.mask == 1<<cfg.Layer {
 				resolverState.bindings[i].prefix = true
 			}
 		}
@@ -330,9 +336,14 @@ func handlePad(p Pad) {
 			return
 		}
 	}
-	if cfg.Touch.Enabled && p.FullTouch {
-		k := tracker.step(p.Contacts, p.Buttons&(1<<13) != 0, time.Now(), cfg.Touch)
-		if k >= 0 {
+	if p.FullTouch && (cfg.Touch.Enabled || cfg.Touch.Pointer[mode]) {
+		result := tracker.process(p, time.Now(), cfg.Touch, mode)
+		if tracker.modified {
+			resolverState.used |= extendedButton
+		}
+		touchDX += result.dx
+		touchDY += result.dy
+		if k := result.gesture; k >= 0 {
 			if a := cfg.Touch.Actions[mode][k]; a != "" {
 				if !actions.allow(time.Now()) {
 					suspendMapping("手势触发过快")
@@ -340,7 +351,7 @@ func handlePad(p Pad) {
 				}
 				emit(Event{a, true})
 				emit(Event{a, false})
-				if a != "Mode" {
+				if a != "Mode" && result.first {
 					playFeedback(GestureFeedback)
 				}
 				if waiting {
@@ -350,6 +361,7 @@ func handlePad(p Pad) {
 		}
 	} else {
 		tracker = gestureTracker{}
+		touchDX, touchDY = 0, 0
 	}
 	if mode != 0 {
 		return
@@ -405,7 +417,14 @@ func tick() {
 	if visible && now.After(hideAt) && sticks[0].Sector < 0 && sticks[1].Sector < 0 {
 		hideOverlay()
 	}
-	if mode != 1 || waiting || nativeMode || editing || conn == 0 {
+	if waiting || nativeMode || editing || conn == 0 {
+		return
+	}
+	if touchDX != 0 || touchDY != 0 {
+		inject(mouseInput(max(-240, min(240, touchDX)), max(-240, min(240, touchDY)), 0, 1))
+		touchDX, touchDY = 0, 0
+	}
+	if mode != 1 {
 		return
 	}
 	x, y := latest.Axes[2], latest.Axes[3]
@@ -566,7 +585,7 @@ func main() {
 	}
 	load()
 	go writeDiagnostics()
-	logEvent("StickType v0.2.0 启动")
+	logEvent("StickType v0.3.0 启动")
 	instance = call(kernel, "GetModuleHandleW", 0)
 	register("StickTypeHome", mainProc)
 	register("StickTypeHint", overlayProc)
@@ -609,7 +628,7 @@ func main() {
 		}
 		// Dispatch raw input directly. Dialog navigation is only relevant for keyboard messages.
 		// WM_TIMER is low priority. Service the bounded mouse queue during continuous HID traffic too.
-		if message.M == 0xff && mode == 1 && !nativeMode && !editing && time.Since(lastTick) >= 16*time.Millisecond {
+		if message.M == 0xff && (mode == 1 || cfg.Touch.Pointer[mode]) && !nativeMode && !editing && time.Since(lastTick) >= 16*time.Millisecond {
 			tick()
 		}
 		if message.M < 0x100 || message.M > 0x109 {

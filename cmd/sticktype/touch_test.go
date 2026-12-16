@@ -26,6 +26,13 @@ func TestBothTouchSlotsAndTransports(t *testing.T) {
 		}
 	}
 }
+func (g *gestureTracker) step(points [2]contact, click bool, at time.Time, c TouchSettings) int {
+	p := Pad{Contacts: points}
+	if click {
+		p.Buttons = 1 << 13
+	}
+	return g.process(p, at, c, 0).gesture
+}
 func TestLiftGestures(t *testing.T) {
 	a := contact{true, 1, 950, 500}
 	b := contact{true, 2, 1200, 600}

@@ -39,12 +39,17 @@ func updateControls() {
 	refresh(mainWin)
 }
 func drawButton(lp uintptr) {
-	d := (*struct {
+	if lp == 0 {
+		return
+	}
+	// Snapshot the borrowed DRAWITEMSTRUCT before any nested window messages.
+	var d struct {
 		Type, ID, Item, Action, State uint32
 		H, DC                         uintptr
 		R                             rect
 		Data                          uintptr
-	})(unsafe.Pointer(lp))
+	}
+	call(kernel, "RtlMoveMemory", ptr(&d), lp, unsafe.Sizeof(d))
 	w, h := int(d.R.R-d.R.L), int(d.R.B-d.R.T)
 	scale := layouts[u("GetParent", d.H)].scale
 	if scale == 0 {

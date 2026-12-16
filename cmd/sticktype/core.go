@@ -205,7 +205,7 @@ func keycodes(s string) ([]uint16, error) {
 }
 func validAction(s string) error {
 	switch s {
-	case "Mode", "MouseLeft", "MouseRight", "MouseMiddle", "WheelUp", "WheelDown":
+	case "Mode", "MouseLeft", "MouseRight", "MouseMiddle", "WheelUp", "WheelDown", "WheelLeft", "WheelRight", "ZoomIn", "ZoomOut":
 		return nil
 	}
 	_, err := keycodes(s)

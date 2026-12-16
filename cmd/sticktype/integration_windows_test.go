@@ -53,6 +53,13 @@ func TestExecutableControls(t *testing.T) {
 	cmd(d, 241)
 	cmd(d, 252)
 	cmd(d, 262)
+	cmd(d, 281)
+	cmd(d, 227)
+	cmd(d, 255)
+	cmd(d, 266)
+	cmd(d, 282)
+	cmd(d, 224)
+	cmd(d, 270)
 	cmd(d, 230)
 	cmd(d, 204)
 	cmd(d, 253)
@@ -81,6 +88,11 @@ func TestExecutableControls(t *testing.T) {
 		t.Fatal("touch editor")
 	}
 
+	send(item(d, 107), 0xf1, 1, 0)
+	send(item(d, 108), 0xf1, 0, 0)
+	send(item(d, 109), 0xf1, 0, 0)
+	setText(item(d, 110), "137")
+	setText(item(d, 111), "11")
 	setText(item(d, 105), "32")
 
 	setText(item(d, 130), "42")
@@ -95,6 +107,11 @@ func TestExecutableControls(t *testing.T) {
 	var touchCfg Config
 	if e != nil || json.Unmarshal(b, &touchCfg) != nil || touchCfg.Touch.Actions[0][0] != "Ctrl+Shift+P" || touchCfg.Touch.Actions[1][0] != "MouseMiddle" || touchCfg.Touch.SwipePercent != 32 || touchCfg.Haptics.Events[0] != (Pulse{42, 71, 120, 3}) || touchCfg.Threshold != 81 {
 		t.Fatal("touch persistence", string(b))
+	}
+	tc := touchCfg.Touch
+	if tc.Pointer != [2]bool{true, false} || tc.Dwell || tc.PointerSpeed != 137 || tc.ScrollStep != 11 ||
+		tc.Actions[1][PinchOut] != "Win+Ctrl+Left" || tc.Actions[1][ExtendedDown] != "" || tc.Actions[0][ExtendedDown] != "Win+D" {
+		t.Fatal("gesture pages or pointer options", tc)
 	}
 	cmd(h, 14)
 	d = find("StickTypeTouch")
@@ -213,6 +230,49 @@ func TestInjectedPinyinAndPointer(t *testing.T) {
 	var before, after point
 	u("SetCursorPos", 400, 400)
 	u("GetCursorPos", ptr(&before))
+	touch.Buttons = 0
+	mouseReports.push(touch)
+	touch.Contacts[0].X += 75
+	mouseReports.push(touch)
+	mouseReports.push(Pad{FullTouch: true})
+	tick()
+	pump()
+	u("GetCursorPos", ptr(&after))
+	if after.X <= before.X || after.Y != before.Y {
+		t.Fatal("touch pointer did not move", before, after)
+	}
+	cfg.Touch.Pointer[1] = false
+	cfg.Touch.Actions[1][TwoDown] = "Q"
+	before = after
+	mouseReports.push(pairPad(0, 0, 0))
+	mouseReports.push(pairPad(0, 300, 0))
+	mouseReports.push(Pad{FullTouch: true})
+	tick()
+	pump()
+	u("GetCursorPos", ptr(&after))
+	if before != after || readText(target) != "nihao q" {
+		t.Fatal("gesture-only mode", before, after, readText(target))
+	}
+	cfg.Touch = defaultTouch()
+	cfg.Maps[1][chord(4)] = "W"
+	cfg.Touch.Actions[1][ExtendedRight] = "E"
+	reset()
+	handlePad(Pad{})
+	handlePad(Pad{Buttons: extendedButton})
+	for _, dx := range []int{0, 270, 350} {
+		pair := pairPad(dx, 0, 0)
+		pair.Buttons = extendedButton
+		handlePad(pair)
+	}
+	handlePad(Pad{FullTouch: true})
+	pump()
+	if readText(target) != "nihao qe" {
+		t.Fatal("L1 chord triggered stray action", readText(target))
+	}
+	delete(cfg.Maps[1], chord(4))
+	cfg.Touch = defaultTouch()
+	reset()
+	handlePad(Pad{})
 	p := Pad{}
 	p.Axes[2] = 1
 	handlePad(p)

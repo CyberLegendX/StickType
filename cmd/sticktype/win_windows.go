@@ -232,6 +232,27 @@ func emit(e Event) {
 				inject(mouseInput(0, 0, 0, f*2))
 			}
 		}
+	case "WheelLeft", "WheelRight":
+		if e.Down {
+			d := 120
+			if e.Action == "WheelLeft" {
+				d = -120
+			}
+			inject(mouseInput(0, 0, d, 0x1000))
+		}
+	case "ZoomIn", "ZoomOut":
+		if e.Down {
+			d := 120
+			if e.Action == "ZoomOut" {
+				d = -120
+			}
+			wheel := mouseInput(0, 0, d, 0x800)
+			if u("GetAsyncKeyState", 17)&0x8000 != 0 {
+				inject(wheel)
+			} else {
+				inject(keyInput(17, false), wheel, keyInput(17, true))
+			}
+		}
 	case "WheelUp", "WheelDown":
 		if e.Down {
 			d := 120

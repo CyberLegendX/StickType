@@ -7,6 +7,8 @@ import (
 )
 
 var touchOn, motorOn, swipeEdit, slopEdit, holdEdit uintptr
+var pointerChecks [2]uintptr
+var dwellCheck, pointerEdit, stepEdit uintptr
 var pulseEdits [feedbackCount][4]uintptr
 var outputStatus string
 
@@ -33,16 +35,22 @@ func openTouchEditor() {
 	u("EnableWindow", mainWin, 0)
 	touchOn = check("启用触控手势", 100, 32, 63, 153, cfg.Touch.Enabled)
 	motorOn = check("启用振动反馈", 101, 418, 63, 170, cfg.Haptics.Enabled)
-	button(editor, "保存并设置手势", 162, 36, 294, 330)
+	for i, label := range []string{"打字模式", "鼠标模式"} {
+		pointerChecks[i] = check(label, 107+i, 36+168*i, 151, 147, cfg.Touch.Pointer[i])
+	}
+	dwellCheck = check("双指停留后滑动可触发扩展手势", 109, 36, 287, 333, cfg.Touch.Dwell)
+	pointerEdit = edit(strconv.Itoa(cfg.Touch.PointerSpeed), 110, 36, 224, 146)
+	stepEdit = edit(strconv.Itoa(cfg.Touch.ScrollStep), 111, 204, 224, 161)
+	button(editor, "保存并设置手势", 162, 36, 418, 330)
 	for i, p := range cfg.Haptics.Events {
 		for j, v := range []int{p.Left, p.Right, p.Millis, p.Count} {
 			pulseEdits[i][j] = edit(strconv.Itoa(v), 130+i*4+j, 493+j*54, 155+i*51, 48)
 		}
 		button(editor, "试振", 150+i, 711, 150+i*51, 58)
 	}
-	slopEdit = edit(strconv.Itoa(cfg.Touch.SlopPercent), 104, 33, 423, 95)
-	swipeEdit = edit(strconv.Itoa(cfg.Touch.SwipePercent), 105, 148, 423, 95)
-	holdEdit = edit(strconv.Itoa(cfg.Touch.HoldMillis), 106, 262, 423, 108)
+	slopEdit = edit(strconv.Itoa(cfg.Touch.SlopPercent), 104, 33, 361, 95)
+	swipeEdit = edit(strconv.Itoa(cfg.Touch.SwipePercent), 105, 148, 361, 95)
+	holdEdit = edit(strconv.Itoa(cfg.Touch.HoldMillis), 106, 262, 361, 108)
 	button(editor, "取消", 160, 561, 496, 83)
 	button(editor, "保存并应用", 161, 655, 496, 127)
 	outputStatus = hardwareState()
@@ -72,7 +80,17 @@ func storeTouch() error {
 
 	draft.Touch.Enabled = checked(touchOn)
 	draft.Haptics.Enabled = checked(motorOn)
+	for i, h := range pointerChecks {
+		draft.Touch.Pointer[i] = checked(h)
+	}
+	draft.Touch.Dwell = checked(dwellCheck)
 	var e error
+	if draft.Touch.PointerSpeed, e = readInt(pointerEdit, "指针速度"); e != nil {
+		return e
+	}
+	if draft.Touch.ScrollStep, e = readInt(stepEdit, "滚动步长"); e != nil {
+		return e
+	}
 	if draft.Touch.SlopPercent, e = readInt(slopEdit, "轻点容差"); e != nil {
 		return e
 	}
@@ -96,13 +114,12 @@ func drawTouch(dc uintptr, w, h int) {
 	draw(dc, "触控与振动", 24, 10, 400, 42, 26, 700, ink, false)
 	box(dc, 18, 98, 371, 380, 20, white)
 	box(dc, 402, 98, 385, 380, 20, white)
-	draw(dc, "手势灵敏度", 35, 111, 290, 36, 21, 600, ink, false)
-	draw(dc, "轻点容差小，触点轻微移动也会取消轻点。", 35, 160, 340, 27, 15, 400, muted, false)
-	draw(dc, "滑动距离小，手指滑动较短就可以触发。", 35, 195, 340, 27, 15, 400, muted, false)
-	draw(dc, "长触时间越短，越容易触发长触。", 35, 230, 340, 27, 15, 400, muted, false)
-	draw(dc, "在按键映射中为 7 种手势分别选功能。", 35, 341, 345, 29, 15, 500, muted, false)
+	draw(dc, "单指移动指针", 35, 106, 290, 36, 20, 600, ink, false)
+	draw(dc, "指针速度 %", 36, 195, 156, 24, 14, 600, muted, false)
+	draw(dc, "滚动与缩放步长 %", 204, 195, 161, 24, 14, 600, muted, false)
+	box(dc, 36, 269, 329, 1, 0, shell)
 	for i, name := range []string{"轻点容差 %", "滑动距离 %", "长触时间 ms"} {
-		draw(dc, name, 33+i*115, 393, 110, 24, 14, 600, muted, false)
+		draw(dc, name, 33+i*115, 331, 110, 24, 14, 600, muted, false)
 	}
 	for j, name := range []string{"左 %", "右 %", "毫秒", "次数"} {
 		draw(dc, name, 493+j*54, 112, 49, 26, 14, 600, muted, true)

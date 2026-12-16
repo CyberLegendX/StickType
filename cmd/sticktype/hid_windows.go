@@ -125,7 +125,7 @@ func routeDevice(dev uintptr, bt, full bool) {
 		motor = newMotorSession(o.write, o.close)
 		ioNote = ""
 	}
-	if bt && !full && probes < 3 && motor != nil && (cfg.Touch.Enabled || cfg.Haptics.Enabled) && !nativeMode && !now.Before(nextProbe) {
+	if bt && !full && probes < 3 && motor != nil && (cfg.Touch.Enabled || cfg.Touch.Pointer[mode] || cfg.Haptics.Enabled) && !nativeMode && !now.Before(nextProbe) {
 		probes++
 		motor.send(motorRequest{probe: true})
 		nextProbe = now.Add(3 * time.Second)

@@ -17,7 +17,19 @@ var groups = []struct {
 	{"鼠标", []choice{{"左键", "MouseLeft"}, {"右键", "MouseRight"}, {"中键", "MouseMiddle"}, {"向上滚动", "WheelUp"}, {"向下滚动", "WheelDown"}, {"后退", "Alt+Left"}, {"前进", "Alt+Right"}}},
 	{"系统", []choice{{"切换窗口", "Alt+Tab"}, {"全屏截图", "Win+PrintScreen"}, {"选区截图", "Win+Shift+S"}, {"显示桌面", "Win+D"}, {"文件管理器", "Win+E"}, {"任务视图", "Win+Tab"}, {"打字 / 鼠标", "Mode"}, {"切换纯手柄", nativeAction}}},
 	{"导航", []choice{{"上", "Up"}, {"下", "Down"}, {"左", "Left"}, {"右", "Right"}, {"页首", "Home"}, {"页尾", "End"}, {"上翻页", "PageUp"}, {"下翻页", "PageDown"}}},
+	{"触控", []choice{{"向左滚动", "WheelLeft"}, {"向右滚动", "WheelRight"}, {"放大", "ZoomIn"}, {"缩小", "ZoomOut"}, {"搜索", "Win+S"}, {"反向切换窗口", "Alt+Shift+Tab"}, {"左侧桌面", "Win+Ctrl+Left"}, {"右侧桌面", "Win+Ctrl+Right"}}},
 }
+
+var gesturePages = []struct {
+	title string
+	items []int
+	hint  string
+}{
+	{"单指", []int{TapGesture, HoldGesture, SwipeLeft, SwipeRight, SwipeUp, SwipeDown}, "抬手时触发单指手势，可在「触控与振动」开启指针"},
+	{"双指", []int{TwoTapGesture, TwoHold, TwoLeft, TwoRight, TwoUp, TwoDown, PinchIn, PinchOut}, "滚动和缩放可连续触发，快捷键每次滑动只触发一次"},
+	{"扩展", []int{ExtendedTap, ExtendedLeft, ExtendedRight, ExtendedUp, ExtendedDown}, "按住 L1 再用双指轻点或滑动"},
+}
+var gesturePage int
 
 type padKey struct {
 	x, y, w, h int
@@ -71,13 +83,16 @@ func drawMappingButton(dc uintptr, id int, name string, w, h, scale int, state u
 			col = rgb(159, 232, 196)
 			fg = accent
 		}
-	case id >= 220 && id < 227:
-		active = gesture == id-220
+	case id >= 220 && id < 228:
+		items := gesturePages[gesturePage].items
+		active = id-220 < len(items) && gesture == items[id-220]
+	case id >= 280 && id < 280+len(gesturePages):
+		active = gesturePage == id-280
 	case id >= 230 && id < 233:
 		active = selectionKind == id-230
 	case id >= 240 && id < 242:
 		active = editMode == id-240
-	case id >= 250 && id < 255:
+	case id >= 250 && id < 250+len(groups):
 		active = group == id-250
 	case id >= 260 && id < 268:
 		n := id - 260
@@ -182,7 +197,11 @@ func actionTitle(a string) string {
 func updateAction(s string) {
 	if selectionKind == 2 {
 		draft.Touch.Actions[editMode][gesture] = s
-		setText(mapItem(220+gesture), gestureNames[gesture]+"  ·  "+actionTitle(s))
+		for i, k := range gesturePages[gesturePage].items {
+			if k == gesture {
+				setText(mapItem(220+i), gestureNames[k]+"  ·  "+actionTitle(s))
+			}
+		}
 	} else if k := bindingKey(); k != "" {
 		if s == "" {
 			delete(draft.Maps[editMode], k)
@@ -196,7 +215,7 @@ func updateAction(s string) {
 	}
 }
 func renderChoices() {
-	for i := 0; i < 5; i++ {
+	for i := range groups {
 		refresh(mapItem(250 + i))
 	}
 	for i := 0; i < 8; i++ {
@@ -236,10 +255,20 @@ func syncSelection() {
 		show(h, int(boolValue(selectionKind != 2))*5)
 		refresh(h)
 	}
-	for i, v := range gestureNames {
+	for i := range gesturePages {
+		show(mapItem(280+i), int(boolValue(selectionKind == 2))*5)
+		refresh(mapItem(280 + i))
+	}
+	items := gesturePages[gesturePage].items
+	for i := 0; i < 8; i++ {
 		h := mapItem(220 + i)
-		setText(h, v+"  ·  "+actionTitle(draft.Touch.Actions[editMode][i]))
-		show(h, int(boolValue(selectionKind == 2))*5)
+		if selectionKind != 2 || i >= len(items) {
+			show(h, 0)
+			continue
+		}
+		k := items[i]
+		setText(h, gestureNames[k]+"  ·  "+actionTitle(draft.Touch.Actions[editMode][k]))
+		show(h, 5)
 		refresh(h)
 	}
 	for _, i := range []int{230, 231, 232, 240, 241} {
@@ -268,6 +297,7 @@ func openEditor() {
 	rounded(editor)
 	u("EnableWindow", mainWin, 0)
 	chooseFirst = false
+	gesturePage = 0
 	editMode, selectionKind, primary, secondary, gesture, group = mode, 0, 5, -1, 0, 0
 	for i, s := range []string{"单键", "组合键", "手势"} {
 		mapButton(230+i, 283+i*105, 21, 97, 39, s)
@@ -278,11 +308,14 @@ func openEditor() {
 	for i, k := range keyDiagram {
 		mapButton(200+i, k.x, k.y, k.w, k.h, k.name)
 	}
-	for i, s := range gestureNames {
-		mapButton(220+i, 47+(i%2)*270, 151+(i/2)*63, 257, 51, s)
+	for i, page := range gesturePages {
+		mapButton(280+i, 47+i*180, 96, 167, 39, page.title)
+	}
+	for i := 0; i < 8; i++ {
+		mapButton(220+i, 47+(i%2)*270, 157+(i/2)*66, 257, 53, "")
 	}
 	for i, cat := range groups {
-		mapButton(250+i, 640+i*78, 155, 71, 36, cat.title)
+		mapButton(250+i, 640+i*65, 155, 58, 36, cat.title)
 	}
 	for i := 0; i < 8; i++ {
 		mapButton(260+i, 640+(i%2)*195, 207+(i/2)*47, 187, 40, "")
@@ -310,8 +343,16 @@ func drawMapping(dc uintptr, w, h int) {
 	hint := "点击手柄上的按键，在右侧选择功能"
 	if selectionKind == 2 {
 		name = gestureNames[gesture]
-		hint = "抬手时触发，长触时间可在“触控与振动”中调整"
-		draw(dc, "选择触控板手势", 46, 93, 450, 45, 22, 600, ink, false)
+		hint = gesturePages[gesturePage].hint
+		if gesturePage == 0 && draft.Touch.Pointer[editMode] {
+			hint = "单指移动指针已开启，四向滑动暂时停用，轻点和长触仍有效"
+		}
+		if gesturePage == 2 && draft.Touch.Dwell {
+			hint += fmt.Sprintf("，也可双指停留 %d 毫秒后滑动", draft.Touch.HoldMillis)
+		}
+		if !draft.Touch.Enabled {
+			hint = "手势已关闭，可在「触控与振动」中启用"
+		}
 	} else {
 		drawController(dc)
 		if selectionKind == 1 {
@@ -373,8 +414,12 @@ func editProc(h, m, w, l uintptr) uintptr {
 				secondary = -1
 			}
 			syncSelection()
-		case id >= 220 && id < 227:
-			gesture = id - 220
+		case id >= 280 && id < 280+len(gesturePages):
+			gesturePage = id - 280
+			gesture = gesturePages[gesturePage].items[0]
+			syncSelection()
+		case id >= 220 && id < 220+len(gesturePages[gesturePage].items):
+			gesture = gesturePages[gesturePage].items[id-220]
 			syncSelection()
 		case id >= 230 && id < 233:
 			selectionKind = id - 230
@@ -384,7 +429,7 @@ func editProc(h, m, w, l uintptr) uintptr {
 		case id == 240 || id == 241:
 			editMode = id - 240
 			syncSelection()
-		case id >= 250 && id < 255:
+		case id >= 250 && id < 250+len(groups):
 			group = id - 250
 			renderChoices()
 		case id >= 260 && id < 268:
